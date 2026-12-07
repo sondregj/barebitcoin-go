@@ -694,6 +694,23 @@ func (c *HTTPClient) ListSupportedWithdrawalExchanges(ctx context.Context) (*Lis
 	return &response, err
 }
 
+type GetBitcoinWithdrawalRequirementsResponse struct {
+	// Whether SendBitcoin needs TFRInfo for this destination. Requirements
+	// can change, so SendBitcoin validates the request again when it is
+	// submitted.
+	TFRInfoRequired bool `json:"tfrInfoRequired"`
+}
+
+// GetBitcoinWithdrawalRequirements checks whether a withdrawal to destination
+// needs recipient information. destination accepts the same formats as
+// SendBitcoinRequest.Destination.
+func (c *HTTPClient) GetBitcoinWithdrawalRequirements(ctx context.Context, destination string) (*GetBitcoinWithdrawalRequirementsResponse, error) {
+	var response GetBitcoinWithdrawalRequirementsResponse
+	path := "/v1/withdrawal-requirements/bitcoin?destination=" + url.QueryEscape(destination)
+	err := c.doGetRequest(ctx, path, &response)
+	return &response, err
+}
+
 type SendBitcoinRequest struct {
 	// The ID of the account to send from. If empty, the default account is used.
 	AccountID string `json:"accountId"`
