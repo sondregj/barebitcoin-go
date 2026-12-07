@@ -677,6 +677,23 @@ type TFRInfo struct {
 	OwnWallet bool `json:"ownWallet"`
 }
 
+type SupportedWithdrawalExchange struct {
+	// Pass this name as TFRInfo.Exchange.
+	Name string `json:"name"`
+}
+
+type ListSupportedWithdrawalExchangesResponse struct {
+	Exchanges []SupportedWithdrawalExchange `json:"exchanges"`
+}
+
+// ListSupportedWithdrawalExchanges lists the exchanges accepted in
+// TFRInfo.Exchange.
+func (c *HTTPClient) ListSupportedWithdrawalExchanges(ctx context.Context) (*ListSupportedWithdrawalExchangesResponse, error) {
+	var response ListSupportedWithdrawalExchangesResponse
+	err := c.doGetRequest(ctx, "/v1/withdrawal-exchanges/bitcoin", &response)
+	return &response, err
+}
+
 type SendBitcoinRequest struct {
 	// The ID of the account to send from. If empty, the default account is used.
 	AccountID string `json:"accountId"`
