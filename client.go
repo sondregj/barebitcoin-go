@@ -298,6 +298,81 @@ func (c *HTTPClient) DeleteOrder(ctx context.Context, orderID string) error {
 	return c.doDeleteRequest(ctx, "/v1/orders/"+orderID, nil)
 }
 
+type Trade struct {
+	ID string `json:"id"`
+
+	// The bitcoin account the trade belongs to.
+	AccountID string `json:"accountId"`
+
+	Direction OrderDirection `json:"direction"`
+
+	// Stringified decimal number: the NOK amount paid when buying, or
+	// received when selling.
+	AmountNOK string `json:"amountNok"`
+
+	// Stringified decimal number with 8 decimal places: the BTC amount
+	// received when buying, or sold when selling.
+	AmountBTC string `json:"amountBtc"`
+
+	// Stringified decimal number. When the fee is zero, FeeCurrency may be
+	// empty.
+	FeeAmount   string `json:"feeAmount"`
+	FeeCurrency string `json:"feeCurrency"`
+
+	CreateTime time.Time `json:"createTime"`
+}
+
+type ListTradesRequest struct {
+	// Items per page (max 200). When 0, all matching trades are returned.
+	PageSize int32
+
+	// Trades are listed newest first, so pagination walks backward in time.
+	// Only return trades created before this time. Pass NextBefore from the
+	// previous response (together with NextBeforeID) to fetch the next page.
+	Before time.Time
+
+	// Pagination cursor tiebreaker. Pass NextBeforeID from the previous
+	// response. Only meaningful together with Before.
+	BeforeID string
+}
+
+type ListTradesResponse struct {
+	Trades []Trade `json:"trades"`
+
+	// True if there are more trades to fetch.
+	HasMore bool `json:"hasMore"`
+
+	// Cursor for the next page: pass this as Before in the next request.
+	NextBefore time.Time `json:"nextBefore"`
+
+	// Tiebreaker for the cursor: pass this as BeforeID in the next request.
+	NextBeforeID string `json:"nextBeforeId"`
+}
+
+// ListTrades lists the user's executed trades, newest first. If req is nil,
+// all trades are returned.
+func (c *HTTPClient) ListTrades(ctx context.Context, req *ListTradesRequest) (*ListTradesResponse, error) {
+	var response ListTradesResponse
+	path := "/v1/trades"
+	if req != nil {
+		q := url.Values{}
+		if req.PageSize > 0 {
+			q.Set("pageSize", strconv.FormatInt(int64(req.PageSize), 10))
+		}
+		if !req.Before.IsZero() {
+			q.Set("before", req.Before.Format(time.RFC3339Nano))
+		}
+		if req.BeforeID != "" {
+			q.Set("beforeId", req.BeforeID)
+		}
+		if len(q) > 0 {
+			path += "?" + q.Encode()
+		}
+	}
+	err := c.doGetRequest(ctx, path, &response)
+	return &response, err
+}
+
 // Public service
 
 func (c *HTTPClient) GetPrice(ctx context.Context, amount float64) (*PriceResponse, error) {
