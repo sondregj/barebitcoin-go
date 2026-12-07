@@ -181,8 +181,10 @@ type PriceResponse struct {
 	Bank UserPrice `json:"bank"`
 }
 
+// FetchBitcoinNOKPrice fetches the current BTCNOK price with the standard
+// fees. It does not require API keys.
 func FetchBitcoinNOKPrice(ctx context.Context) (*PriceResponse, error) {
-	client := NewHTTPClient()
+	client := NewHTTPClientWithKeys("", "")
 	return client.GetPrice(ctx, 0)
 }
 
