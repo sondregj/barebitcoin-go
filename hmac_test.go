@@ -129,3 +129,34 @@ func TestAPIError(t *testing.T) {
 		})
 	}
 }
+
+func TestAccessTokenIsSentAsBearer(t *testing.T) {
+	var gotAuth, gotAPIKey, gotNonce, gotHMAC string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotAPIKey = r.Header.Get(headerAPIKey)
+		gotNonce = r.Header.Get(headerNonce)
+		gotHMAC = r.Header.Get(headerHMAC)
+	}))
+	defer srv.Close()
+
+	client := NewHTTPClientWithAccessToken("token")
+	client.baseURL = srv.URL
+	if err := client.RevokeConsent(context.Background(), "client"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gotAuth != "Bearer token" {
+		t.Errorf("expected bearer token, got %q", gotAuth)
+	}
+	if gotAPIKey != "" || gotNonce != "" || gotHMAC != "" {
+		t.Errorf("expected no API key headers, got key %q, nonce %q, HMAC %q", gotAPIKey, gotNonce, gotHMAC)
+	}
+}
+
+func TestRevokeConsentRequiresAccessToken(t *testing.T) {
+	client := NewHTTPClientWithKeys("key", "bb/apisecret/ZZavHDgVRyGowg8blKfPDDRlN3+6h0/vOUA")
+	client.baseURL = "http://127.0.0.1:0" // never reached
+	if err := client.RevokeConsent(context.Background(), "client"); err == nil {
+		t.Fatal("expected error without access token")
+	}
+}

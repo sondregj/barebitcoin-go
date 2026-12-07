@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,10 +26,11 @@ const (
 )
 
 type HTTPClient struct {
-	apiKey    string
-	secretKey string
-	baseURL   string
-	client    *http.Client
+	apiKey      string
+	secretKey   string
+	accessToken string
+	baseURL     string
+	client      *http.Client
 }
 
 // NewHTTPClient creates a new HTTP client using environment variables for API keys.
@@ -53,6 +55,18 @@ func NewHTTPClientWithKeys(apiKey, secretKey string) *HTTPClient {
 		secretKey: secretKey,
 		baseURL:   BaseURL,
 		client:    &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+// NewHTTPClientWithAccessToken creates a new HTTP client that authenticates
+// with an OAuth2 access token, sent as a bearer token. Only some endpoints
+// accept access tokens, depending on the token's scopes; the others respond
+// with an APIError. Refreshing the token is up to the caller.
+func NewHTTPClientWithAccessToken(accessToken string) *HTTPClient {
+	return &HTTPClient{
+		accessToken: accessToken,
+		baseURL:     BaseURL,
+		client:      &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
@@ -648,7 +662,14 @@ func (c *HTTPClient) GetFiatAccount(ctx context.Context) (*GetFiatAccountRespons
 	return &response, err
 }
 
+// RevokeConsent revokes the consent given to the OAuth2 application with
+// clientID, and invalidates its tokens. An application can only revoke its own
+// consent, so the client must be created with NewHTTPClientWithAccessToken
+// using one of that application's access tokens.
 func (c *HTTPClient) RevokeConsent(ctx context.Context, clientID string) error {
+	if c.accessToken == "" {
+		return errors.New("revoking consent requires an OAuth2 access token")
+	}
 	return c.doDeleteRequest(ctx, "/v1/user/applications/consent/"+clientID, nil)
 }
 
@@ -852,8 +873,11 @@ func (c *HTTPClient) doRequest(ctx context.Context, method, path string, body, o
 		return fmt.Errorf("creating request: %w", err)
 	}
 
-	// Add authentication headers if keys are available
-	if c.apiKey != "" && c.secretKey != "" {
+	// Add authentication headers if credentials are available. Bearer tokens
+	// must not be combined with API key headers, and are never signed.
+	if c.accessToken != "" {
+		req.Header.Set("Authorization", "Bearer "+c.accessToken)
+	} else if c.apiKey != "" && c.secretKey != "" {
 		nonce := uint64(time.Now().UnixNano()) / 1000000
 		// Only the URI path is signed, not the query string
 		signature, err := c.generateHMAC(method, req.URL.EscapedPath(), nonce, []byte(bodyString))
