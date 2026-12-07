@@ -545,6 +545,13 @@ type SendBitcoinRequest struct {
 
 	// Travel rule information. May be required for certain destinations.
 	TFRInfo *TFRInfo `json:"tfrInfo,omitempty"`
+
+	// Optional, case-insensitive identifier of up to 128 characters for this
+	// withdrawal attempt, unique per user. Use an opaque value such as a
+	// random UUID. Reusing a key returns HTTP 409 (AlreadyExists), with the
+	// existing withdrawal ID in the error message, even if the inputs differ.
+	// Keys do not expire. If empty, there is no duplicate protection.
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 }
 
 type SendBitcoinResponse struct {
