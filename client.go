@@ -90,11 +90,20 @@ type NewLightningInvoiceRequest struct {
 	// Free-form text description of the invoice. Can be used to correlate with your own systems.
 	// Only shown to the creator of this invoice, within the Bare Bitcoin systems.
 	InternalDescription string `json:"internalDescription,omitempty"`
+
+	// How long the invoice stays payable, counted from when it is created.
+	// At least 60 seconds, at most 24 hours. If 0, the invoice expires after
+	// 24 hours.
+	ExpirySeconds uint32 `json:"expirySeconds,omitempty"`
 }
 
 type NewLightningInvoiceResponse struct {
 	DepositDestinationID string `json:"depositDestinationId"`
 	Invoice              string `json:"invoice"`
+
+	// When the invoice stops being payable. This is the expiry encoded into
+	// the invoice itself, so a payer's wallet enforces it too.
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 type LightningInvoiceStatus string
@@ -112,6 +121,23 @@ type GetLightningInvoiceResponse struct {
 	DepositDestinationID string                 `json:"depositDestinationId"`
 	Invoice              string                 `json:"invoice"`
 	Status               LightningInvoiceStatus `json:"status"`
+
+	// When the invoice stops being payable. This is the expiry encoded into
+	// the invoice itself, so a payer's wallet enforces it too.
+	ExpiresAt time.Time `json:"expiresAt"`
+
+	// The amount the payer sent, in millisatoshis. Set only when the invoice
+	// is paid. Never less than the invoice amount, but can be more, since
+	// Lightning nodes accept overpayment.
+	AmountReceivedMillisatoshi string `json:"amountReceivedMillisatoshi"`
+
+	// When the invoice was paid. Nil unless the invoice is paid.
+	PaidAt *time.Time `json:"paidAt,omitempty"`
+
+	// The payment preimage, hex encoded. Its SHA-256 hash is the payment hash
+	// of the invoice, so it is proof of payment. Set only when the invoice is
+	// paid.
+	Preimage string `json:"preimage"`
 }
 
 type WithdrawalStatus string
