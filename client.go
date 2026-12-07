@@ -382,6 +382,9 @@ const (
 	TaxTransactionTypeBTCBonus       TaxTransactionType = "TAX_TRANSACTION_TYPE_BTC_BONUS"
 	TaxTransactionTypeFiatDeposit    TaxTransactionType = "TAX_TRANSACTION_TYPE_FIAT_DEPOSIT"
 	TaxTransactionTypeFiatWithdrawal TaxTransactionType = "TAX_TRANSACTION_TYPE_FIAT_WITHDRAWAL"
+	TaxTransactionTypeBTCAdjustment  TaxTransactionType = "TAX_TRANSACTION_TYPE_BTC_ADJUSTMENT"
+	TaxTransactionTypeFiatAdjustment TaxTransactionType = "TAX_TRANSACTION_TYPE_FIAT_ADJUSTMENT"
+	TaxTransactionTypeCost           TaxTransactionType = "TAX_TRANSACTION_TYPE_COST"
 )
 
 type TaxTransaction struct {
