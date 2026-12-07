@@ -83,8 +83,9 @@ type NewLightningInvoiceRequest struct {
 	// creates an invoice where any amount is accepted.
 	Amount float64 `json:"amount"`
 
-	// Public description of the invoice. Shown to both the creator and the recipient of the invoice.
-	// This is the so-called "memo" field of the Lightning invoice.
+	// Public description of the invoice. The invoice commits to it through its
+	// description hash; the memo field is left empty, so most wallets do not
+	// show it to the payer.
 	PublicDescription string `json:"publicDescription,omitempty"`
 
 	// Free-form text description of the invoice. Can be used to correlate with your own systems.
