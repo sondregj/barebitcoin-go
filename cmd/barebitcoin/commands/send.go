@@ -2,7 +2,10 @@ package commands
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -11,13 +14,15 @@ import (
 )
 
 var (
-	sendDescription string
-	sendIsPayment   bool
+	sendDescription    string
+	sendIsPayment      bool
+	sendIdempotencyKey string
 )
 
 func init() {
 	sendCmd.Flags().StringVar(&sendDescription, "description", "", "Description for the withdrawal")
 	sendCmd.Flags().BoolVar(&sendIsPayment, "payment", false, "Mark as a payment (affects tax export)")
+	sendCmd.Flags().StringVar(&sendIdempotencyKey, "idempotency-key", "", "Key that prevents sending twice when retrying (generated if empty)")
 }
 
 var sendCmd = &cobra.Command{
@@ -26,7 +31,7 @@ var sendCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := barebitcoin.NewHTTPClient()
-		return runSendCmd(cmd.Context(), client, args, sendDescription, sendIsPayment)
+		return runSendCmd(cmd.Context(), client, args, sendDescription, sendIsPayment, sendIdempotencyKey)
 	},
 }
 
@@ -36,18 +41,29 @@ func runSendCmd(
 	args []string,
 	description string,
 	isPayment bool,
+	idempotencyKey string,
 ) error {
 	amountBTC, err := strconv.ParseFloat(args[1], 64)
 	if err != nil {
 		return fmt.Errorf("invalid amount: %w", err)
 	}
+	if idempotencyKey == "" {
+		idempotencyKey = rand.Text()
+	}
 	resp, err := client.SendBitcoin(ctx, &barebitcoin.SendBitcoinRequest{
-		Destination: args[0],
-		AmountBTC:   amountBTC,
-		Description: description,
-		IsPayment:   isPayment,
+		Destination:    args[0],
+		AmountBTC:      amountBTC,
+		Description:    description,
+		IsPayment:      isPayment,
+		IdempotencyKey: idempotencyKey,
 	})
 	if err != nil {
+		// If the request failed in transit (e.g. a timeout), the withdrawal
+		// may or may not have been created. Retrying with the same key cannot
+		// send twice.
+		if _, ok := errors.AsType[*url.Error](err); ok {
+			return fmt.Errorf("%w\nthe withdrawal may have been created; to retry safely, rerun the same command with --idempotency-key %s", err, idempotencyKey)
+		}
 		return err
 	}
 	fmt.Println("withdrawal {")

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,10 +26,11 @@ const (
 )
 
 type HTTPClient struct {
-	apiKey    string
-	secretKey string
-	baseURL   string
-	client    *http.Client
+	apiKey      string
+	secretKey   string
+	accessToken string
+	baseURL     string
+	client      *http.Client
 }
 
 // NewHTTPClient creates a new HTTP client using environment variables for API keys.
@@ -53,6 +55,18 @@ func NewHTTPClientWithKeys(apiKey, secretKey string) *HTTPClient {
 		secretKey: secretKey,
 		baseURL:   BaseURL,
 		client:    &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+// NewHTTPClientWithAccessToken creates a new HTTP client that authenticates
+// with an OAuth2 access token, sent as a bearer token. Only some endpoints
+// accept access tokens, depending on the token's scopes; the others respond
+// with an APIError. Refreshing the token is up to the caller.
+func NewHTTPClientWithAccessToken(accessToken string) *HTTPClient {
+	return &HTTPClient{
+		accessToken: accessToken,
+		baseURL:     BaseURL,
+		client:      &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
@@ -83,18 +97,28 @@ type NewLightningInvoiceRequest struct {
 	// creates an invoice where any amount is accepted.
 	Amount float64 `json:"amount"`
 
-	// Public description of the invoice. Shown to both the creator and the recipient of the invoice.
-	// This is the so-called "memo" field of the Lightning invoice.
+	// Public description of the invoice. The invoice commits to it through its
+	// description hash; the memo field is left empty, so most wallets do not
+	// show it to the payer.
 	PublicDescription string `json:"publicDescription,omitempty"`
 
 	// Free-form text description of the invoice. Can be used to correlate with your own systems.
 	// Only shown to the creator of this invoice, within the Bare Bitcoin systems.
 	InternalDescription string `json:"internalDescription,omitempty"`
+
+	// How long the invoice stays payable, counted from when it is created.
+	// At least 60 seconds, at most 24 hours. If 0, the invoice expires after
+	// 24 hours.
+	ExpirySeconds uint32 `json:"expirySeconds,omitempty"`
 }
 
 type NewLightningInvoiceResponse struct {
 	DepositDestinationID string `json:"depositDestinationId"`
 	Invoice              string `json:"invoice"`
+
+	// When the invoice stops being payable. This is the expiry encoded into
+	// the invoice itself, so a payer's wallet enforces it too.
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 type LightningInvoiceStatus string
@@ -112,6 +136,23 @@ type GetLightningInvoiceResponse struct {
 	DepositDestinationID string                 `json:"depositDestinationId"`
 	Invoice              string                 `json:"invoice"`
 	Status               LightningInvoiceStatus `json:"status"`
+
+	// When the invoice stops being payable. This is the expiry encoded into
+	// the invoice itself, so a payer's wallet enforces it too.
+	ExpiresAt time.Time `json:"expiresAt"`
+
+	// The amount the payer sent, in millisatoshis. Set only when the invoice
+	// is paid. Never less than the invoice amount, but can be more, since
+	// Lightning nodes accept overpayment.
+	AmountReceivedMillisatoshi string `json:"amountReceivedMillisatoshi"`
+
+	// When the invoice was paid. Nil unless the invoice is paid.
+	PaidAt *time.Time `json:"paidAt,omitempty"`
+
+	// The payment preimage, hex encoded. Its SHA-256 hash is the payment hash
+	// of the invoice, so it is proof of payment. Set only when the invoice is
+	// paid.
+	Preimage string `json:"preimage"`
 }
 
 type WithdrawalStatus string
@@ -154,8 +195,10 @@ type PriceResponse struct {
 	Bank UserPrice `json:"bank"`
 }
 
+// FetchBitcoinNOKPrice fetches the current BTCNOK price with the standard
+// fees. It does not require API keys.
 func FetchBitcoinNOKPrice(ctx context.Context) (*PriceResponse, error) {
-	client := NewHTTPClient()
+	client := NewHTTPClientWithKeys("", "")
 	return client.GetPrice(ctx, 0)
 }
 
@@ -272,6 +315,81 @@ func (c *HTTPClient) DeleteOrder(ctx context.Context, orderID string) error {
 	return c.doDeleteRequest(ctx, "/v1/orders/"+orderID, nil)
 }
 
+type Trade struct {
+	ID string `json:"id"`
+
+	// The bitcoin account the trade belongs to.
+	AccountID string `json:"accountId"`
+
+	Direction OrderDirection `json:"direction"`
+
+	// Stringified decimal number: the NOK amount paid when buying, or
+	// received when selling.
+	AmountNOK string `json:"amountNok"`
+
+	// Stringified decimal number with 8 decimal places: the BTC amount
+	// received when buying, or sold when selling.
+	AmountBTC string `json:"amountBtc"`
+
+	// Stringified decimal number. When the fee is zero, FeeCurrency may be
+	// empty.
+	FeeAmount   string `json:"feeAmount"`
+	FeeCurrency string `json:"feeCurrency"`
+
+	CreateTime time.Time `json:"createTime"`
+}
+
+type ListTradesRequest struct {
+	// Items per page (max 200). When 0, all matching trades are returned.
+	PageSize int32
+
+	// Trades are listed newest first, so pagination walks backward in time.
+	// Only return trades created before this time. Pass NextBefore from the
+	// previous response (together with NextBeforeID) to fetch the next page.
+	Before time.Time
+
+	// Pagination cursor tiebreaker. Pass NextBeforeID from the previous
+	// response. Only meaningful together with Before.
+	BeforeID string
+}
+
+type ListTradesResponse struct {
+	Trades []Trade `json:"trades"`
+
+	// True if there are more trades to fetch.
+	HasMore bool `json:"hasMore"`
+
+	// Cursor for the next page: pass this as Before in the next request.
+	NextBefore time.Time `json:"nextBefore"`
+
+	// Tiebreaker for the cursor: pass this as BeforeID in the next request.
+	NextBeforeID string `json:"nextBeforeId"`
+}
+
+// ListTrades lists the user's executed trades, newest first. If req is nil,
+// all trades are returned.
+func (c *HTTPClient) ListTrades(ctx context.Context, req *ListTradesRequest) (*ListTradesResponse, error) {
+	var response ListTradesResponse
+	path := "/v1/trades"
+	if req != nil {
+		q := url.Values{}
+		if req.PageSize > 0 {
+			q.Set("pageSize", strconv.FormatInt(int64(req.PageSize), 10))
+		}
+		if !req.Before.IsZero() {
+			q.Set("before", req.Before.Format(time.RFC3339Nano))
+		}
+		if req.BeforeID != "" {
+			q.Set("beforeId", req.BeforeID)
+		}
+		if len(q) > 0 {
+			path += "?" + q.Encode()
+		}
+	}
+	err := c.doGetRequest(ctx, path, &response)
+	return &response, err
+}
+
 // Public service
 
 func (c *HTTPClient) GetPrice(ctx context.Context, amount float64) (*PriceResponse, error) {
@@ -297,6 +415,12 @@ type VolumeResponse struct {
 	Monthly VolumeStats `json:"monthly"`
 	Yearly  VolumeStats `json:"yearly"`
 	Last24h VolumeStats `json:"last24h"`
+
+	// Rolling windows, regardless of the requested date.
+	Last7d   VolumeStats `json:"last7d"`
+	Last30d  VolumeStats `json:"last30d"`
+	Last365d VolumeStats `json:"last365d"`
+	AllTime  VolumeStats `json:"allTime"`
 }
 
 func (c *HTTPClient) GetVolume(ctx context.Context, date string) (*VolumeResponse, error) {
@@ -305,6 +429,39 @@ func (c *HTTPClient) GetVolume(ctx context.Context, date string) (*VolumeRespons
 	if date != "" {
 		path += "?date=" + date
 	}
+	err := c.doGetRequest(ctx, path, &response)
+	return &response, err
+}
+
+type DailyTradeVolumesResponse struct {
+	// Today's volume is the amount traded so far.
+	Days []DailyTradeVolume `json:"days"`
+}
+
+type DailyTradeVolume struct {
+	// YYYY-MM-DD, Oslo calendar day.
+	Date      string  `json:"date"`
+	AmountNOK float64 `json:"amountNok"`
+}
+
+// GetDailyTradeVolumes fetches Bare Bitcoin customer trade volume for each
+// Oslo calendar day, oldest first. startDate is the first day to include
+// (YYYY-MM-DD), and days is the number of consecutive days to return. Empty
+// or zero values use the API defaults.
+func (c *HTTPClient) GetDailyTradeVolumes(ctx context.Context, startDate string, days int32) (*DailyTradeVolumesResponse, error) {
+	var response DailyTradeVolumesResponse
+	path := "/v1/volume/daily"
+	q := url.Values{}
+	if startDate != "" {
+		q.Set("startDate", startDate)
+	}
+	if days > 0 {
+		q.Set("days", strconv.FormatInt(int64(days), 10))
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	// Does not require authentication
 	err := c.doGetRequest(ctx, path, &response)
 	return &response, err
 }
@@ -327,8 +484,9 @@ type VolumeHistoricMarketStats struct {
 	ShareOfTotalVolume float64 `json:"shareOfTotalVolume"`
 }
 
-// NOTE: As of 2026-09-29, the API appears to ignore date: requesting
-// 2026-09-01 returned the most recent days (through 2026-09-27) instead.
+// GetVolumeHistoric fetches daily volume per market for a period starting at
+// date (YYYY-MM-DD) and running until today. If date is empty, the period
+// starts one month ago.
 func (c *HTTPClient) GetVolumeHistoric(ctx context.Context, date string) (*VolumeHistoricResponse, error) {
 	var response VolumeHistoricResponse
 	path := "/v1/volume/historic"
@@ -382,6 +540,9 @@ const (
 	TaxTransactionTypeBTCBonus       TaxTransactionType = "TAX_TRANSACTION_TYPE_BTC_BONUS"
 	TaxTransactionTypeFiatDeposit    TaxTransactionType = "TAX_TRANSACTION_TYPE_FIAT_DEPOSIT"
 	TaxTransactionTypeFiatWithdrawal TaxTransactionType = "TAX_TRANSACTION_TYPE_FIAT_WITHDRAWAL"
+	TaxTransactionTypeBTCAdjustment  TaxTransactionType = "TAX_TRANSACTION_TYPE_BTC_ADJUSTMENT"
+	TaxTransactionTypeFiatAdjustment TaxTransactionType = "TAX_TRANSACTION_TYPE_FIAT_ADJUSTMENT"
+	TaxTransactionTypeCost           TaxTransactionType = "TAX_TRANSACTION_TYPE_COST"
 )
 
 type TaxTransaction struct {
@@ -501,18 +662,78 @@ func (c *HTTPClient) GetFiatAccount(ctx context.Context) (*GetFiatAccountRespons
 	return &response, err
 }
 
+// RevokeConsent revokes the consent given to the OAuth2 application with
+// clientID, and invalidates its tokens. An application can only revoke its own
+// consent, so the client must be created with NewHTTPClientWithAccessToken
+// using one of that application's access tokens.
 func (c *HTTPClient) RevokeConsent(ctx context.Context, clientID string) error {
+	if c.accessToken == "" {
+		return errors.New("revoking consent requires an OAuth2 access token")
+	}
 	return c.doDeleteRequest(ctx, "/v1/user/applications/consent/"+clientID, nil)
 }
 
 // TFRInfo contains travel rule information for a bitcoin withdrawal.
 type TFRInfo struct {
-	FullName    string `json:"fullName"`
-	Country     string `json:"country"`
-	Address     string `json:"address"`
-	NIN         string `json:"nin"`
-	Exchange    string `json:"exchange"`
-	SelfCustody bool   `json:"selfCustody"`
+	// Full name of the person, or registered name of the organisation, on the
+	// other side of the transfer. Always required.
+	FullName string `json:"fullName"`
+
+	// Country of the recipient, as an ISO-3166-1 alpha-2 code.
+	Country string `json:"country"`
+
+	// Postal address of the recipient. Always required.
+	Address string `json:"address"`
+
+	// National identity number of the person, or Norwegian
+	// organisasjonsnummer of the organisation. Supply it for self-custody
+	// withdrawals. It can be omitted for withdrawals to an exchange.
+	NIN string `json:"nin"`
+
+	// Name of the exchange holding the account, as returned by
+	// ListSupportedWithdrawalExchanges. Leave empty for self-custody.
+	Exchange string `json:"exchange"`
+
+	// True when the destination is a wallet held outside an exchange.
+	SelfCustody bool `json:"selfCustody"`
+
+	// True when the wallet or exchange account belongs to the Bare Bitcoin
+	// customer. False when it belongs to another person or organisation.
+	OwnWallet bool `json:"ownWallet"`
+}
+
+type SupportedWithdrawalExchange struct {
+	// Pass this name as TFRInfo.Exchange.
+	Name string `json:"name"`
+}
+
+type ListSupportedWithdrawalExchangesResponse struct {
+	Exchanges []SupportedWithdrawalExchange `json:"exchanges"`
+}
+
+// ListSupportedWithdrawalExchanges lists the exchanges accepted in
+// TFRInfo.Exchange.
+func (c *HTTPClient) ListSupportedWithdrawalExchanges(ctx context.Context) (*ListSupportedWithdrawalExchangesResponse, error) {
+	var response ListSupportedWithdrawalExchangesResponse
+	err := c.doGetRequest(ctx, "/v1/withdrawal-exchanges/bitcoin", &response)
+	return &response, err
+}
+
+type GetBitcoinWithdrawalRequirementsResponse struct {
+	// Whether SendBitcoin needs TFRInfo for this destination. Requirements
+	// can change, so SendBitcoin validates the request again when it is
+	// submitted.
+	TFRInfoRequired bool `json:"tfrInfoRequired"`
+}
+
+// GetBitcoinWithdrawalRequirements checks whether a withdrawal to destination
+// needs recipient information. destination accepts the same formats as
+// SendBitcoinRequest.Destination.
+func (c *HTTPClient) GetBitcoinWithdrawalRequirements(ctx context.Context, destination string) (*GetBitcoinWithdrawalRequirementsResponse, error) {
+	var response GetBitcoinWithdrawalRequirementsResponse
+	path := "/v1/withdrawal-requirements/bitcoin?destination=" + url.QueryEscape(destination)
+	err := c.doGetRequest(ctx, path, &response)
+	return &response, err
 }
 
 type SendBitcoinRequest struct {
@@ -545,6 +766,13 @@ type SendBitcoinRequest struct {
 
 	// Travel rule information. May be required for certain destinations.
 	TFRInfo *TFRInfo `json:"tfrInfo,omitempty"`
+
+	// Optional, case-insensitive identifier of up to 128 characters for this
+	// withdrawal attempt, unique per user. Use an opaque value such as a
+	// random UUID. Reusing a key returns HTTP 409 (AlreadyExists), with the
+	// existing withdrawal ID in the error message, even if the inputs differ.
+	// Keys do not expire. If empty, there is no duplicate protection.
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 }
 
 type SendBitcoinResponse struct {
@@ -645,8 +873,11 @@ func (c *HTTPClient) doRequest(ctx context.Context, method, path string, body, o
 		return fmt.Errorf("creating request: %w", err)
 	}
 
-	// Add authentication headers if keys are available
-	if c.apiKey != "" && c.secretKey != "" {
+	// Add authentication headers if credentials are available. Bearer tokens
+	// must not be combined with API key headers, and are never signed.
+	if c.accessToken != "" {
+		req.Header.Set("Authorization", "Bearer "+c.accessToken)
+	} else if c.apiKey != "" && c.secretKey != "" {
 		nonce := uint64(time.Now().UnixNano()) / 1000000
 		// Only the URI path is signed, not the query string
 		signature, err := c.generateHMAC(method, req.URL.EscapedPath(), nonce, []byte(bodyString))
