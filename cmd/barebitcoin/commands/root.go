@@ -27,7 +27,6 @@ func init() {
 	rootCmd.AddCommand(receiveCmd)
 	rootCmd.AddCommand(balanceCmd)
 	rootCmd.AddCommand(volumeCmd)
-	rootCmd.AddCommand(consentCmd)
 	// TODO: user info
 }
 
