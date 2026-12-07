@@ -416,6 +416,39 @@ func (c *HTTPClient) GetVolume(ctx context.Context, date string) (*VolumeRespons
 	return &response, err
 }
 
+type DailyTradeVolumesResponse struct {
+	// Today's volume is the amount traded so far.
+	Days []DailyTradeVolume `json:"days"`
+}
+
+type DailyTradeVolume struct {
+	// YYYY-MM-DD, Oslo calendar day.
+	Date      string  `json:"date"`
+	AmountNOK float64 `json:"amountNok"`
+}
+
+// GetDailyTradeVolumes fetches Bare Bitcoin customer trade volume for each
+// Oslo calendar day, oldest first. startDate is the first day to include
+// (YYYY-MM-DD), and days is the number of consecutive days to return. Empty
+// or zero values use the API defaults.
+func (c *HTTPClient) GetDailyTradeVolumes(ctx context.Context, startDate string, days int32) (*DailyTradeVolumesResponse, error) {
+	var response DailyTradeVolumesResponse
+	path := "/v1/volume/daily"
+	q := url.Values{}
+	if startDate != "" {
+		q.Set("startDate", startDate)
+	}
+	if days > 0 {
+		q.Set("days", strconv.FormatInt(int64(days), 10))
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	// Does not require authentication
+	err := c.doGetRequest(ctx, path, &response)
+	return &response, err
+}
+
 type VolumeHistoricResponse struct {
 	DailyVolume        []VolumeHistoricDailyVolume `json:"dailyVolume"`
 	ShareOfTotalVolume map[string]float64          `json:"shareOfTotalVolume"`
