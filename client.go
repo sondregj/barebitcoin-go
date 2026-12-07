@@ -507,12 +507,31 @@ func (c *HTTPClient) RevokeConsent(ctx context.Context, clientID string) error {
 
 // TFRInfo contains travel rule information for a bitcoin withdrawal.
 type TFRInfo struct {
-	FullName    string `json:"fullName"`
-	Country     string `json:"country"`
-	Address     string `json:"address"`
-	NIN         string `json:"nin"`
-	Exchange    string `json:"exchange"`
-	SelfCustody bool   `json:"selfCustody"`
+	// Full name of the person, or registered name of the organisation, on the
+	// other side of the transfer. Always required.
+	FullName string `json:"fullName"`
+
+	// Country of the recipient, as an ISO-3166-1 alpha-2 code.
+	Country string `json:"country"`
+
+	// Postal address of the recipient. Always required.
+	Address string `json:"address"`
+
+	// National identity number of the person, or Norwegian
+	// organisasjonsnummer of the organisation. Supply it for self-custody
+	// withdrawals. It can be omitted for withdrawals to an exchange.
+	NIN string `json:"nin"`
+
+	// Name of the exchange holding the account, as returned by
+	// ListSupportedWithdrawalExchanges. Leave empty for self-custody.
+	Exchange string `json:"exchange"`
+
+	// True when the destination is a wallet held outside an exchange.
+	SelfCustody bool `json:"selfCustody"`
+
+	// True when the wallet or exchange account belongs to the Bare Bitcoin
+	// customer. False when it belongs to another person or organisation.
+	OwnWallet bool `json:"ownWallet"`
 }
 
 type SendBitcoinRequest struct {
