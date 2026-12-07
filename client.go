@@ -468,8 +468,9 @@ type VolumeHistoricMarketStats struct {
 	ShareOfTotalVolume float64 `json:"shareOfTotalVolume"`
 }
 
-// NOTE: As of 2026-09-29, the API appears to ignore date: requesting
-// 2026-09-01 returned the most recent days (through 2026-09-27) instead.
+// GetVolumeHistoric fetches daily volume per market for a period starting at
+// date (YYYY-MM-DD) and running until today. If date is empty, the period
+// starts one month ago.
 func (c *HTTPClient) GetVolumeHistoric(ctx context.Context, date string) (*VolumeHistoricResponse, error) {
 	var response VolumeHistoricResponse
 	path := "/v1/volume/historic"
