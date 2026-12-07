@@ -323,6 +323,12 @@ type VolumeResponse struct {
 	Monthly VolumeStats `json:"monthly"`
 	Yearly  VolumeStats `json:"yearly"`
 	Last24h VolumeStats `json:"last24h"`
+
+	// Rolling windows, regardless of the requested date.
+	Last7d   VolumeStats `json:"last7d"`
+	Last30d  VolumeStats `json:"last30d"`
+	Last365d VolumeStats `json:"last365d"`
+	AllTime  VolumeStats `json:"allTime"`
 }
 
 func (c *HTTPClient) GetVolume(ctx context.Context, date string) (*VolumeResponse, error) {
