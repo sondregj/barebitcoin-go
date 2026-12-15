@@ -1413,7 +1413,7 @@ components:
           additionalProperties:
             type: number
             format: double
-          description: Each market's share of the total volume for the period in question.
+          description: Each venue's NOK turnover divided by combined NOK turnover over the returned days.
     VolumeHistoricResponse_DailyVolume:
       type: object
       properties:
@@ -1437,7 +1437,6 @@ components:
                   "name": "Firi",
                   "color": "#3538D4",
                   "volumeNok": 4471342,
-                  "volumeBtc": 4.27566219,
                   "shareOfTotalVolume": 0.38,
                 },
               "NBX":
@@ -1445,7 +1444,6 @@ components:
                   "name": "NBX",
                   "color": "#BEED5E",
                   "volumeNok": 2470411,
-                  "volumeBtc": 2.36295,
                   "shareOfTotalVolume": 0.21,
                 },
             }
@@ -1469,11 +1467,14 @@ components:
         volumeBtc:
           example: 4.61234567
           type: number
+          description: |-
+            BTC traded. Other venues report NOK only, so their value is converted at
+             the Bare Bitcoin rate of the day, and is unset on a day without Bare Bitcoin trades.
           format: double
         shareOfTotalVolume:
           example: 0.41
           type: number
-          description: Share of the total volume for the day in question.
+          description: Fraction of the venues’ combined NOK turnover on this day.
           format: double
     VolumeResponse:
       type: object
